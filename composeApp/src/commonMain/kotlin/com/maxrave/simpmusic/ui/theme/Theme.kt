@@ -16,6 +16,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.dp
 import com.materialkolor.PaletteStyle
 import com.materialkolor.rememberDynamicColorScheme
@@ -114,12 +116,7 @@ fun parseThemeColorHex(hex: String): Color? {
 
 /**
  * Neutral surfaces for the light theme, on a pure neutral-grey ramp (R=G=B, no seed tint);
- * primary/secondary/tertiary stay seed-derived. The page background is #FAFAFA (neutral tone 98,
- * the Material 3 stance) rather than pure white: a full-bleed #FFFFFF expanse glares on a large
- * desktop window, and even Apple — who pins systemBackground to white — puts #F2F2F7 behind
- * list pages. Pure white is kept for surfaceBright/surfaceContainerLowest so cards and sheets
- * still have a brighter-than-page tier to lift onto. Dark keeps the generated neutrals (a tone-6
- * page), not AMOLED pure black.
+ * primary/secondary/tertiary stay seed-derived.
  */
 private fun ColorScheme.withNeutralLightSurfaces(): ColorScheme =
     copy(
@@ -143,6 +140,48 @@ private fun ColorScheme.withNeutralLightSurfaces(): ColorScheme =
         inverseOnSurface = Color(0xFFF1F1F1),
     )
 
+/**
+ * Full-screen tinted surfaces: blends the user's chosen seedColor directly into background,
+ * cards, containers, and borders so the entire app changes tone instead of just accent buttons.
+ */
+private fun ColorScheme.withFullScreenTint(
+    seedColor: Color,
+    isDark: Boolean,
+): ColorScheme {
+    val baseBg = if (isDark) Color(0xFF09090B) else Color(0xFFF7F7F9)
+    val bg = lerp(baseBg, seedColor, if (isDark) 0.28f else 0.16f)
+    val surfLowest = lerp(if (isDark) Color(0xFF050507) else Color(0xFFFFFFFF), seedColor, if (isDark) 0.22f else 0.10f)
+    val surfLow = lerp(if (isDark) Color(0xFF101014) else Color(0xFFF2F2F5), seedColor, if (isDark) 0.32f else 0.20f)
+    val surf = lerp(if (isDark) Color(0xFF141419) else Color(0xFFECECF0), seedColor, if (isDark) 0.35f else 0.23f)
+    val surfHigh = lerp(if (isDark) Color(0xFF1B1B22) else Color(0xFFE4E4EA), seedColor, if (isDark) 0.38f else 0.26f)
+    val surfHighest = lerp(if (isDark) Color(0xFF23232C) else Color(0xFFDDDDE4), seedColor, if (isDark) 0.42f else 0.30f)
+    val surfVariant = lerp(if (isDark) Color(0xFF282832) else Color(0xFFD6D6DF), seedColor, if (isDark) 0.44f else 0.32f)
+
+    val isBgLight = bg.luminance() > 0.45f
+    val mainText = if (isBgLight) Color(0xFF121214) else Color(0xFFF4F4F6)
+    val subText = if (isBgLight) Color(0xFF42424A) else Color(0xFFC8C8D0)
+    val borderColor = lerp(if (isBgLight) Color(0xFF888892) else Color(0xFF6E6E7A), seedColor, 0.35f)
+
+    return copy(
+        background = bg,
+        onBackground = mainText,
+        surface = bg,
+        onSurface = mainText,
+        surfaceVariant = surfVariant,
+        onSurfaceVariant = subText,
+        surfaceTint = seedColor,
+        surfaceBright = surfHighest,
+        surfaceDim = surfLowest,
+        surfaceContainerLowest = surfLowest,
+        surfaceContainerLow = surfLow,
+        surfaceContainer = surf,
+        surfaceContainerHigh = surfHigh,
+        surfaceContainerHighest = surfHighest,
+        outline = borderColor,
+        outlineVariant = borderColor.copy(alpha = 0.5f),
+    )
+}
+
 @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun AppTheme(
@@ -157,6 +196,7 @@ fun AppTheme(
 ) {
     val isDark = isDarkTheme(themeMode)
     val isAmoled = themeMode == DataStoreManager.THEME_MODE_AMOLED
+    val isCustomColor = themeColorSource == DataStoreManager.THEME_COLOR_CUSTOM
     val wallpaperScheme =
         if (themeColorSource == DataStoreManager.THEME_COLOR_WALLPAPER) {
             platformDynamicColorScheme(isDark)?.let { scheme ->
@@ -166,25 +206,26 @@ fun AppTheme(
             null
         }
     val seedColor =
-        if (themeColorSource == DataStoreManager.THEME_COLOR_CUSTOM) {
+        if (isCustomColor) {
             customThemeColor ?: seed
         } else {
             seed
         }
-    // Light pins the neutrals to a neutral-grey ramp (the seed otherwise tints them warm/cream);
-    // dark keeps the generated neutrals as they are.
     val colorScheme =
         wallpaperScheme
             ?: rememberDynamicColorScheme(
                 seedColor = seedColor,
                 isDark = isDark,
-                // AMOLED theme: MaterialKolor pins background/surface to #000 and onBackground/onSurface to #FFF.
                 isAmoled = isAmoled,
-                style = PaletteStyle.TonalSpot,
-                modifyColorScheme = { cs -> if (isDark) cs else cs.withNeutralLightSurfaces() },
+                style = if (isCustomColor) PaletteStyle.Fidelity else PaletteStyle.TonalSpot,
+                modifyColorScheme = { cs ->
+                    when {
+                        isCustomColor && !isAmoled -> cs.withFullScreenTint(seedColor, isDark)
+                        isDark -> cs
+                        else -> cs.withNeutralLightSurfaces()
+                    }
+                },
             )
-    // Immersive screens stay dark even at light theme (see [ForceDarkContent]). Resolve their scheme
-    // once here instead of letting every such subtree build a palette of its own.
     val forcedDarkScheme =
         if (isDark) {
             colorScheme
@@ -192,7 +233,10 @@ fun AppTheme(
             rememberDynamicColorScheme(
                 seedColor = seedColor,
                 isDark = true,
-                style = PaletteStyle.TonalSpot,
+                style = if (isCustomColor) PaletteStyle.Fidelity else PaletteStyle.TonalSpot,
+                modifyColorScheme = { cs ->
+                    if (isCustomColor) cs.withFullScreenTint(seedColor, true) else cs
+                },
             )
         }
     SystemBarAppearanceEffect(isDark)
@@ -217,35 +261,10 @@ fun AppTheme(
     )
 }
 
-/**
- * A quieter ripple than the Material default, applied app-wide.
- *
- * Material 3's own alphas are tuned for light surfaces; on the near-black background this app
- * uses they read as a grey flash rather than a touch response. Each value is roughly 40% of
- * the default — enough to register the touch, not enough to wash the surface.
- *
- * The colour is left unspecified on purpose, so the ripple keeps deriving from LocalContentColor
- * and stays correct inside [ForceDarkContent] subtrees, which run a different scheme.
- *
- * This reaches bare `Modifier.clickable` too, not just Material components: MaterialTheme
- * already provides `material3.ripple()` as LocalIndication, and that is the one indication that
- * reads this configuration. Nothing extra has to be provided for it.
- *
- * The (color, rippleAlpha) constructor is deprecated in favour of one that also takes a `focus`,
- * but that three-argument version is internal to material3, and the two public replacements —
- * (color) and (focus, color) — drop rippleAlpha entirely. Adjusting ripple alpha therefore has
- * no non-deprecated path in this version, so the warning is suppressed rather than designed
- * around. Revisit once material3 opens up the full constructor.
- */
 @OptIn(ExperimentalMaterial3Api::class)
 @Suppress("DEPRECATION")
 private val SoftRippleConfiguration =
     RippleConfiguration(
-        // Colour is deliberately left alone. Ripple derives it from LocalContentColor, which is
-        // light on the dark theme and dark on the light one — always contrasting with what it
-        // covers. Pinning a dark grey here instead made the ripple paint *darker* than the black
-        // surface underneath, so a tap read as a sooty smudge rather than a highlight.
-        // Alpha is the only lever that softens without changing which way the contrast runs.
         rippleAlpha =
             RippleAlpha(
                 draggedAlpha = 0.06f,
@@ -255,15 +274,6 @@ private val SoftRippleConfiguration =
             ),
     )
 
-/**
- * Wraps immersive screens — artist, album, playlist, local playlist, podcast and the players — which
- * always draw over dark artwork and must therefore render dark even on the light theme.
- *
- * [LocalForceDarkText] alone is not enough: it only recolors text through [typo]. Icons, buttons and
- * every other Material default read [LocalContentColor] and [MaterialTheme.colorScheme], which at
- * light theme resolve to dark-on-light and turn grey and unreadable over the artwork. Providing the
- * dark scheme here fixes the whole subtree in one place.
- */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun ForceDarkContent(content: @Composable () -> Unit) {
@@ -283,17 +293,6 @@ fun ForceDarkContent(content: @Composable () -> Unit) {
     )
 }
 
-/**
- * Gives a sheet the app theme back. Sheets follow the app theme on every platform, even when the
- * screen that opened them is forced dark ([ForceDarkContent]: Now Playing, Artist, Album, Playlist…);
- * without this they inherit the forced scheme, because a sheet keeps its caller's CompositionLocals.
- * Dialogs opened from a sheet take it too. Outside a forced-dark screen, and nested in another
- * [SheetTheme], it changes nothing.
- *
- * [com.maxrave.simpmusic.ui.component.SheetSurface] applies it to its content. A sheet that reads the
- * theme outside that content (a colour taken before the sheet opens, a full-screen sheet without a
- * SheetSurface, a dialog declared beside the sheet) wraps that part itself.
- */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun SheetTheme(content: @Composable () -> Unit) {
@@ -319,13 +318,6 @@ fun SheetTheme(content: @Composable () -> Unit) {
     )
 }
 
-/**
- * Resolves the stored theme mode to a plain boolean.
- *
- * Pulled out of [AppTheme] so chrome living *outside* it can ask the same question — DesktopApp
- * themes the macOS system title bar before AppTheme is entered, so it has no MaterialTheme to read
- * and would otherwise need its own copy of this `when`.
- */
 @Composable
 fun isDarkTheme(themeMode: String): Boolean =
     when (themeMode) {

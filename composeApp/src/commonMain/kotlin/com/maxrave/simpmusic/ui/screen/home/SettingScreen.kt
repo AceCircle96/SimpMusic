@@ -36,8 +36,10 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AlertDialogDefaults
 import androidx.compose.material3.BasicAlertDialog
@@ -50,6 +52,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -560,9 +563,6 @@ fun SettingScreen(
             }
         }
 
-    // Import playlists converted on the web. filePickerResult offers every file type, because a
-    // converted .json arrives with whatever MIME its source assigned it, and an application/json
-    // filter would hide it on some hosts.
     val importViewModel: ImportViewModel = koinViewModel()
     val importState by importViewModel.importState.collectAsStateWithLifecycle()
     val importLauncher =
@@ -622,8 +622,6 @@ fun SettingScreen(
     val proxyPassword by viewModel.proxyPassword.collectAsStateWithLifecycle()
     val autoCheckUpdate by viewModel.autoCheckUpdate.collectAsStateWithLifecycle()
     val aiProvider by viewModel.aiProvider.collectAsStateWithLifecycle()
-    // Stored provider → its name, in the order the picker lists them: OpenAI and Gemini, the presets,
-    // then the compatible endpoint the user configures.
     val aiProviderNames =
         buildMap {
             put(DataStoreManager.AI_PROVIDER_OPENAI, stringResource(Res.string.openai))
@@ -725,13 +723,8 @@ fun SettingScreen(
     }
 
     val settingListState = rememberLazyListState()
-    // What is typed in the search field at the top of the list. Every row and group filters itself
-    // against it through LocalSettingSearch, so nothing below has to know the search exists.
     var searchQuery by rememberSaveable { mutableStateOf("") }
     val searchText = remember(searchQuery) { searchKey(searchQuery.trim()) }
-    // The toolbar is part of the list and scrolls away with it; a pinned, frosted copy takes over
-    // once the Devices group has gone under it — Playlist's and Artist's way. The group's height
-    // (top padding, header, card) is the scroll that carries it fully under the bar.
     var devicesGroupHeightPx by remember { mutableIntStateOf(0) }
     val showPinnedBar by remember {
         derivedStateOf {
@@ -739,14 +732,7 @@ fun SettingScreen(
                 settingListState.firstVisibleItemScrollOffset > devicesGroupHeightPx
         }
     }
-    // The list's side margin, which the in-list toolbar stretches back across.
     val listSidePadding = 16.dp
-    // Home-family ambient ground, and like Home's it SCROLLS AWAY with the content instead of
-    // hanging off the ceiling. Still a sibling (so it sits behind the floating bar), but its draw
-    // rides the list: exact tracking while item 0 is on screen, parked off-screen after. Item 0 is
-    // taller than the glow, so the glow has fully left before the branch ever switches — no jump.
-    // graphicsLayer reads the state in the DRAW phase, so scrolling redraws without recomposing.
-    // Tinted with the app's own primary rather than the song playing: this page is about the app.
     AmbientThemeGlow(
         tint = MaterialTheme.colorScheme.primary,
         modifier =
@@ -770,11 +756,6 @@ fun SettingScreen(
         ) {
             item(key = "user_interface") {
                 Column {
-                    // Was its own item. Folded in so item 0 is taller than the glow — the glow's
-                    // translation tracks item 0's offset exactly and parks once it scrolls past, and a
-                    // 64dp item 0 would have switched branches while the glow was still half-visible.
-                    // The toolbar's in-list copy, stretched across the list's side margin so it sits exactly
-                    // where the pinned copy appears; the list's top padding already clears the status bar.
                     SettingTopBar(
                         onBack = { navController.navigateUp() },
                         windowInsets = WindowInsets(0),
@@ -791,12 +772,9 @@ fun SettingScreen(
                         onQueryChange = { searchQuery = it },
                         placeholder = stringResource(Res.string.search_settings),
                         modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                        // The groups' own corner and fill, so the field reads as one of them.
                         shape = SettingGroupShape,
                         containerColor = settingGroupBackground(),
                     )
-                    // Above every section, and inside item 0 rather than an item of its own, for the
-                    // glow reason above.
                     SettingGroup(
                         title = stringResource(Res.string.login_sync_section),
                         modifier = Modifier.onSizeChanged { devicesGroupHeightPx = it.height },
@@ -873,11 +851,6 @@ fun SettingScreen(
                                 )
                             },
                         )
-                        // The Apple Music treatments ARE the blur — the frosted page behind the player, and
-                        // the depth of field on the lyrics — and Modifier.blur is a documented no-op below
-                        // Android 12, so on an older device they render as a flat, wrong-looking version of
-                        // themselves. The requirement is spelled out on the option itself rather than left
-                        // for the user to discover after switching.
                         val requiresAndroid12 = " (" + stringResource(Res.string.requires_android_12) + ")"
                         val nowPlayingStyleLabels =
                             listOf(
@@ -910,8 +883,6 @@ fun SettingScreen(
                                 )
                             },
                         )
-                        // Android only: the launcher entry is an activity-alias the app switches, and
-                        // Desktop keeps its packaged icon, so there currentAppIcon() is null and the row is gone.
                         val appIcon = remember { currentAppIcon() }
                         appIcon?.let { current ->
                             val appIconOptions =
@@ -939,7 +910,6 @@ fun SettingScreen(
                                                     val selected = state.selectOne?.getSelected()
                                                     appIconOptions.firstOrNull { it.second == selected }?.first?.let { style ->
                                                         if (style != current) {
-                                                            // The switch closes the app, so ask first, as a language change does.
                                                             viewModel.setBasicAlertData(
                                                                 SettingBasicAlertState(
                                                                     title = runBlocking { getString(Res.string.warning) },
@@ -961,9 +931,6 @@ fun SettingScreen(
                                 },
                             )
                         }
-                        // Hidden outright below Android 12 rather than offered with one option: the Apple
-                        // Music treatment IS the blur, and Modifier.blur is a documented no-op there, so
-                        // the choice would be between Classic and a broken-looking Classic.
                         if (isLyricsBlurSupported()) {
                             val lyricsStyleLabels =
                                 listOf(
@@ -994,8 +961,6 @@ fun SettingScreen(
                                     )
                                 },
                             )
-                            // Same Android 12 gate as the style above: the background is a blur too, and without
-                            // one it would show four turning squares of artwork.
                             SettingItem(
                                 title = stringResource(Res.string.animated_lyrics_background),
                                 subtitle = stringResource(Res.string.animated_lyrics_background_description),
@@ -1016,10 +981,6 @@ fun SettingScreen(
                             )
                         }
 
-                        // Independent of BOTH style settings, and not gated on Android 12: this changes
-                        // what the words SAY, not how they are drawn, so it applies to every style on
-                        // every version. Sits next to them because a user looking for "something about
-                        // lyrics" looks in one place.
                         val romanizationLabels =
                             listOf(
                                 RomanizationLanguage.JAPANESE to stringResource(Res.string.romanization_japanese),
@@ -1038,19 +999,12 @@ fun SettingScreen(
                         val romanizationSelected = RomanizationLanguage.parse(romanizationStored)
                         SettingItem(
                             title = stringResource(Res.string.lyrics_romanization),
-                            // Two different jobs for one line. Off, the row has to explain what the
-                            // feature IS — nobody guesses "romanization" from the title alone. On, the only
-                            // question worth answering at a glance is which of the twelve are picked, and
-                            // the explanation has served its purpose.
                             subtitle =
                                 if (romanizationSelected.isEmpty()) {
                                     stringResource(Res.string.lyrics_romanization_description)
                                 } else {
                                     val selectedNames =
                                         romanizationLabels.filter { it.first in romanizationSelected }.joinToString(", ") { it.second }
-                                    // Japanese is the one language with a dictionary pack to fetch; while
-                                    // that is in flight — or has failed — the row says so, instead of
-                                    // listing Japanese as if it were already live.
                                     when {
                                         RomanizationLanguage.JAPANESE !in romanizationSelected -> selectedNames
                                         japaneseDictionaryState == RomanizationDictionaryState.DOWNLOADING ->
@@ -1064,11 +1018,6 @@ fun SettingScreen(
                                 viewModel.setAlertData(
                                     SettingAlertState(
                                         title = runBlocking { getString(Res.string.lyrics_romanization) },
-                                        // NO `message` here, deliberately. The dialog picks its body with
-                                        // an if/else-if chain that tests `message` FIRST, and that branch
-                                        // renders only the text and an optional textField — a multipleSelect
-                                        // passed alongside it is never reached, so the dialog came up with
-                                        // the description and no languages at all.
                                         multipleSelect =
                                             SettingAlertState.SelectData(
                                                 listSelect =
@@ -1082,9 +1031,6 @@ fun SettingScreen(
                                                 val languages =
                                                     romanizationLabels.filter { it.second in chosen }.map { it.first }.toSet()
                                                 sharedViewModel.setRomanizationLanguages(languages)
-                                                // Japanese needs its dictionary pack on disk. A no-op when
-                                                // it is already there (or bundled, as on Desktop) — and the
-                                                // retry after a FAILED attempt is simply confirming again.
                                                 if (RomanizationLanguage.JAPANESE in languages) {
                                                     viewModel.downloadJapaneseDictionaryIfNeeded()
                                                 }
@@ -1233,7 +1179,6 @@ fun SettingScreen(
                                         SettingAlertState.TextFieldData(
                                             label = runBlocking { getString(Res.string.preferred_audio_language) },
                                             value = preferredAudioLanguage,
-                                            // Empty is valid here: it means "original audio".
                                             verifyCodeBlock = {
                                                 (it.isEmpty() || it.isTwoLetterCode()) to
                                                     runBlocking { getString(Res.string.invalid_language_code) }
@@ -1349,7 +1294,6 @@ fun SettingScreen(
                         smallSubtitle = true,
                         switch = (autoDownloadLikedSongs to { viewModel.setAutoDownloadLikedSongs(it) }),
                     )
-                    // Smart downloads are Android only.
                     if (getPlatform() == Platform.Android) {
                         SettingItem(
                             title = stringResource(Res.string.smart_downloads),
@@ -1363,8 +1307,6 @@ fun SettingScreen(
                                 ),
                             smallSubtitle = true,
                             switch = (smartDownloadsEnabled to { viewModel.setSmartDownloadsEnabled(it) }),
-                            // Songs are picked from local tracking, so it gates switching on. Switching off
-                            // stays possible without it, or the downloaded songs could not be cleared.
                             isEnable = localTrackingEnabled || smartDownloadsEnabled,
                         )
                         if (smartDownloadsEnabled) {
@@ -1411,10 +1353,6 @@ fun SettingScreen(
                         subtitle = stringResource(Res.string.sync_follow_to_youtube_description),
                         smallSubtitle = true,
                         switch = (syncFollowToYouTube to { viewModel.setSyncFollowToYouTube(it) }),
-                        // Writing to someone's YouTube account needs a session, so the row is dead
-                        // while signed out. Clearing the stored flag is NOT done from here: the reset
-                        // belongs to the logout itself (SettingsViewModel.setUsedAccount /
-                        // logOutAllYouTube), which runs whether or not Settings is ever opened.
                         isEnable = loggedIn == DataStoreManager.TRUE,
                     )
                     SettingItem(
@@ -1437,13 +1375,6 @@ fun SettingScreen(
                         subtitle = stringResource(Res.string.keep_your_youtube_playlist_offline_description),
                         switch = (keepYoutubePlaylistOffline to { viewModel.setKeepYouTubePlaylistOffline(it) }),
                     )
-                    /*
-                    SettingItem(
-                        title = stringResource(Res.string.combine_local_and_youtube_liked_songs),
-                        subtitle = stringResource(Res.string.combine_local_and_youtube_liked_songs_description),
-                        switch = (combineLocalAndYouTubeLiked to { viewModel.setCombineLocalAndYouTubeLiked(it) })
-                    )
-                     */
                     SettingItem(
                         title = stringResource(Res.string.proxy),
                         subtitle = stringResource(Res.string.proxy_description),
@@ -1675,10 +1606,6 @@ fun SettingScreen(
             }
             item(key = "playback") {
                 SettingGroup(title = stringResource(Res.string.playback)) {
-                    // Under Playback rather than Audio because that whole group sits inside an
-                    // Android-only branch — "Open system equalizer" is an Android feature — and this
-                    // one is on both platforms: mpv's `af` chain on Desktop, an AudioProcessor in the
-                    // Media3 sink on Android, driven from the same stored curve.
                     AnimatedVisibility(visible = getPlatform() != Platform.Android || equalizerType != DataStoreManager.EQUALIZER_TYPE_SYSTEM) {
                         Column {
                             SettingItem(
@@ -1687,10 +1614,6 @@ fun SettingScreen(
                                 smallSubtitle = true,
                                 switch = (equalizerEnabled to { viewModel.setEqualizerEnabled(it) }),
                             )
-                            // Only while on. A curve that visibly does nothing is worse than no curve —
-                            // and the stored bands survive the switch, so turning it back on returns to
-                            // the shape the user built rather than to flat.
-                            // The panels below follow their row in a search, so they never show without it.
                             AnimatedVisibility(
                                 visible =
                                     equalizerEnabled &&
@@ -1700,18 +1623,12 @@ fun SettingScreen(
                             }
                         }
                     }
-                    // Beside the equalizer rather than in its own group: all three are the same kind of
-                    // thing — one stored setting reshaping the audio on both backends — and a user
-                    // hunting for "reverb" looks wherever the sound settings are, not under a heading
-                    // they have to guess.
                     SettingItem(
                         title = stringResource(Res.string.audio_delay),
                         subtitle = stringResource(Res.string.audio_delay_description),
                         smallSubtitle = true,
                         switch = (delayEnabled to { viewModel.setDelayEnabled(it) }),
                     )
-                    // Only while on, like the curve — and the three values survive the switch, so
-                    // turning it back on returns to the echo the user dialled in.
                     AnimatedVisibility(
                         visible = delayEnabled && settingShown(stringResource(Res.string.audio_delay), stringResource(Res.string.audio_delay_description)),
                     ) {
@@ -1723,7 +1640,6 @@ fun SettingScreen(
                         smallSubtitle = true,
                         switch = (reverbEnabled to { viewModel.setReverbEnabled(it) }),
                     )
-                    // Same again: the room and the wet level outlive the switch.
                     AnimatedVisibility(
                         visible = reverbEnabled && settingShown(stringResource(Res.string.audio_reverb), stringResource(Res.string.audio_reverb_description)),
                     ) {
@@ -1739,7 +1655,6 @@ fun SettingScreen(
                             },
                         smallSubtitle = true,
                         switch = (eightDEnabled to viewModel::setEightDEnabled),
-                        // A saved on-state may still be switched off when the native filter is absent.
                         isEnable = !castState.isRemote && (eightDAvailable || eightDEnabled),
                     )
                     AnimatedVisibility(
@@ -1763,7 +1678,6 @@ fun SettingScreen(
                             switch = (killServiceOnExit to { viewModel.setKillServiceOnExit(it) }),
                         )
                     }
-                    // Crossfade (all platforms)
                     SettingItem(
                         title = stringResource(Res.string.crossfade),
                         subtitle =
@@ -1840,7 +1754,6 @@ fun SettingScreen(
                                     )
                                 },
                             )
-    //                        if (getPlatform() == Platform.Android) {
                             SettingItem(
                                 title = stringResource(Res.string.crossfade_dj_mode),
                                 subtitle =
@@ -1865,14 +1778,10 @@ fun SettingScreen(
                                 switch = ((crossfadeSkipAlbum) to { viewModel.setCrossfadeSkipAlbum(it) }),
                                 isEnable = !castState.isRemote,
                             )
-    //                        }
                         }
                     }
                 }
             }
-            // Deliberately not part of "storage" further down, which is Android-only: tracking and the
-            // rows it leaves behind exist on Desktop just the same. The switch that produces the history
-            // and the button that erases it belong together.
             item(key = "listening_history") {
                 SettingGroup(title = stringResource(Res.string.listening_history)) {
                     SettingItem(
@@ -1961,16 +1870,11 @@ fun SettingScreen(
                             viewModel.setAlertData(
                                 SettingAlertState(
                                     title = runBlocking { getString(Res.string.lyrics_offset) },
-                                    // The dialog renders its text field INSIDE the `message != null`
-                                    // branch, so a state carrying a textField and no message opens an
-                                    // empty box with no error anywhere.
                                     message = runBlocking { getString(Res.string.lyrics_offset_message) },
                                     textField =
                                         SettingAlertState.TextFieldData(
                                             label = runBlocking { getString(Res.string.lyrics_offset) },
                                             value = lyricsOffsetMs.toString(),
-                                            // Only that it is a whole number — no range. How far a
-                                            // listener's own audio path lags is theirs to say.
                                             verifyCodeBlock = {
                                                 (it.trim().toIntOrNull() != null) to
                                                     runBlocking { getString(Res.string.lyrics_offset_invalid) }
@@ -2158,7 +2062,6 @@ fun SettingScreen(
                         title = stringResource(Res.string.custom_ai_model_id),
                         subtitle =
                             customModelId.ifEmpty {
-                                // Presets have no default model.
                                 if (aiProvider in DataStoreManager.AI_PROVIDER_PRESETS) {
                                     stringResource(Res.string.ai_model_id_required)
                                 } else {
@@ -2170,7 +2073,6 @@ fun SettingScreen(
                             showAiModelPicker = true
                         },
                     )
-                    // Custom OpenAI Base URL - only show when Custom OpenAI is selected
                     if (aiProvider == DataStoreManager.AI_PROVIDER_CUSTOM_OPENAI) {
                         val defaultBaseUrl = "https://api.openai.com/v1/"
                         val customBaseUrlTitle = stringResource(Res.string.custom_base_url)
@@ -2180,7 +2082,6 @@ fun SettingScreen(
                         val customHeadersJsonTitle = stringResource(Res.string.custom_headers_json)
                         val headersJsonLabel = stringResource(Res.string.headers_json)
                         val invalidJsonFormat = stringResource(Res.string.invalid_json_format)
-                        // The example JSON stays out of the translated text, so no translation can break it.
                         val customHeadersMessage =
                             stringResource(Res.string.custom_headers_message) + "\n{\"key1\":\"value1\",\"key2\":\"value2\"}"
                         SettingItem(
@@ -2226,7 +2127,6 @@ fun SettingScreen(
                                                         true to null
                                                     } else {
                                                         try {
-                                                            // Simple validation: check if it looks like JSON
                                                             val trimmed = input.trim()
                                                             (trimmed.startsWith("{") && trimmed.endsWith("}")) to invalidJsonFormat
                                                         } catch (e: Exception) {
@@ -2257,8 +2157,6 @@ fun SettingScreen(
             item(key = "spotify") {
                 SettingGroup(title = stringResource(Res.string.spotify)) {
                     SettingItem(
-                        // The title follows the state: a row that still reads "Log in" while logged in
-                        // gives no clue that tapping it signs you out.
                         title =
                             if (spotifyLoggedIn) {
                                 stringResource(Res.string.log_out_from_spotify)
@@ -2293,9 +2191,6 @@ fun SettingScreen(
                         switch = (spotifyCanvas to { viewModel.setSpotifyCanvas(it) }),
                         isEnable = spotifyLoggedIn,
                     )
-                    // Sits with the canvas because it replaces it, but carries no isEnable: the two
-                    // rows above need a Spotify session and this one needs no account at all, so
-                    // gating it on spotifyLoggedIn would lock it away from the users it works for.
                     SettingItem(
                         title = stringResource(Res.string.enable_animated_artwork),
                         subtitle = stringResource(Res.string.animated_artwork_info),
@@ -2336,8 +2231,6 @@ fun SettingScreen(
                     )
                 }
             }
-            // Hidden entirely when the build carries no Last.fm credentials — a FOSS build, or a full
-            // build whose local.properties has no key.
             if (viewModel.lastfmAvailable) {
                 item(key = "lastfm") {
                     SettingGroup(title = stringResource(Res.string.lastfm_integration)) {
@@ -2376,7 +2269,6 @@ fun SettingScreen(
             item(key = "sponsor_block") {
                 SettingGroup(
                     title = stringResource(Res.string.sponsorBlock),
-                    // The project's note sits under the card, where a grouped list keeps its explanations.
                     footer = {
                         val beforeUrl = stringResource(Res.string.sponsor_block_intro).substringBefore("https://sponsor.ajay.app/")
                         val afterUrl = stringResource(Res.string.sponsor_block_intro).substringAfter("https://sponsor.ajay.app/")
@@ -2544,7 +2436,6 @@ fun SettingScreen(
                                 )
                             },
                         )
-                        // The usage bar and its legend answer no search; they show with the whole group only.
                         if (LocalSettingSearch.current.isEmpty()) {
                             Box(
                                 Modifier.padding(
@@ -2786,7 +2677,6 @@ fun SettingScreen(
                         subtitle = stringResource(Res.string.backup_downloaded_description),
                         switch = (backupDownloaded to { viewModel.setBackupDownloaded(it) }),
                     )
-                    // Auto Backup (Android only)
                     if (getPlatform() == Platform.Android) {
                         SettingItem(
                             title = stringResource(Res.string.auto_backup),
@@ -3093,27 +2983,129 @@ fun SettingScreen(
         )
     }
     if (showColorPickerDialog) {
-        // The primary colour of each music app, as its brand publishes it. Names are brand names and
-        // are not translated.
         val presetColors =
             listOf(
-                "FF1ED760" to "Spotify",
-                "FFFF5500" to "SoundCloud",
-                "FFFA243C" to "Apple Music",
-                "FFFF0000" to "YouTube Music",
-                "FFA238FF" to "Deezer",
-                "FF3668FF" to "Pandora",
-                "FFFFA200" to "Audiomack",
-                "FF1DA0C3" to "Bandcamp",
+                "FF050505" to "Pitch Black",
+                "FF0D47A1" to "Deep Blue",
+                "FFB71C1C" to "Crimson Red",
+                "FF1ED760" to "Emerald",
+                "FFA238FF" to "Purple",
+                "FFFF5500" to "Orange",
+                "FF1DA0C3" to "Cyan",
+                "FFE91E63" to "Pink",
             )
-        var pendingHex by rememberSaveable { mutableStateOf(customThemeColorHex.takeLast(6)) }
-        val parsedColor = parseThemeColorHex(pendingHex)
+        fun colorToHsv(c: Color): Triple<Float, Float, Float> {
+            val max = maxOf(c.red, c.green, c.blue)
+            val min = minOf(c.red, c.green, c.blue)
+            val d = max - min
+            val h =
+                when {
+                    d == 0f -> 0f
+                    max == c.red -> 60f * (((c.green - c.blue) / d) % 6f)
+                    max == c.green -> 60f * (((c.blue - c.red) / d) + 2f)
+                    else -> 60f * (((c.red - c.green) / d) + 4f)
+                }.let { if (it < 0f) it + 360f else it }
+            val s = if (max == 0f) 0f else d / max
+            return Triple(h, s, max)
+        }
+        fun colorToHex6(c: Color): String {
+            val r = (c.red * 255f).toInt().coerceIn(0, 255)
+            val g = (c.green * 255f).toInt().coerceIn(0, 255)
+            val b = (c.blue * 255f).toInt().coerceIn(0, 255)
+            return listOf(r, g, b).joinToString("") { it.toString(16).padStart(2, '0').uppercase() }
+        }
+
+        val initialColor = parseThemeColorHex(customThemeColorHex) ?: Color(0xFF0D47A1)
+        val (initH, initS, initV) = remember { colorToHsv(initialColor) }
+        var hue by rememberSaveable { mutableStateOf(initH) }
+        var saturation by rememberSaveable { mutableStateOf(initS) }
+        var brightness by rememberSaveable { mutableStateOf(initV) }
+        var pendingHex by rememberSaveable { mutableStateOf(colorToHex6(initialColor)) }
+
+        val activeColor = parseThemeColorHex(pendingHex) ?: Color.hsv(hue, saturation, brightness)
+        val previewBg =
+            Color(
+                red = 0.04f + (activeColor.red - 0.04f) * 0.28f,
+                green = 0.04f + (activeColor.green - 0.04f) * 0.28f,
+                blue = 0.05f + (activeColor.blue - 0.05f) * 0.28f,
+            )
+
         AlertDialog(
             onDismissRequest = { showColorPickerDialog = false },
             title = { Text(text = stringResource(Res.string.custom_color), style = typo().titleSmall) },
             text = {
-                Column {
-                    // Four across: at five, a cell is too narrow for "SoundCloud" under its swatch.
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    // Live Preview tampilan aplikasi
+                    Row(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(previewBg)
+                                .border(1.dp, activeColor.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
+                                .padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            modifier =
+                                Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(activeColor),
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column {
+                            Text(
+                                text = "Preview Tema Layar",
+                                style = typo().labelMedium,
+                                color = Color(0xFFF4F4F6),
+                            )
+                            Text(
+                                text = "#${pendingHex.takeLast(6)}",
+                                style = typo().bodySmall,
+                                color = Color(0xFFC8C8D0),
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(12.dp))
+
+                    // Slider 1: Warna (Hue)
+                    Text(text = "Warna (${hue.toInt()}°)", style = typo().bodySmall)
+                    Slider(
+                        value = hue,
+                        onValueChange = {
+                            hue = it
+                            pendingHex = colorToHex6(Color.hsv(hue, saturation, brightness))
+                        },
+                        valueRange = 0f..360f,
+                    )
+
+                    // Slider 2: Kepekatan (Saturation)
+                    Text(text = "Kepekatan (${(saturation * 100).toInt()}%)", style = typo().bodySmall)
+                    Slider(
+                        value = saturation,
+                        onValueChange = {
+                            saturation = it
+                            pendingHex = colorToHex6(Color.hsv(hue, saturation, brightness))
+                        },
+                        valueRange = 0f..1f,
+                    )
+
+                    // Slider 3: Kecerahan (Brightness - geser ke kiri mentok buat Hitam Pekat)
+                    Text(text = "Kecerahan (${(brightness * 100).toInt()}%)", style = typo().bodySmall)
+                    Slider(
+                        value = brightness,
+                        onValueChange = {
+                            brightness = it
+                            pendingHex = colorToHex6(Color.hsv(hue, saturation, brightness))
+                        },
+                        valueRange = 0.02f..1f,
+                    )
+
+                    Spacer(Modifier.height(8.dp))
+
+                    // Preset cepat
                     presetColors.chunked(4).forEach { rowColors ->
                         Row(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                             rowColors.forEach { (hex, name) ->
@@ -3124,56 +3116,71 @@ fun SettingScreen(
                                         Modifier
                                             .weight(1f)
                                             .clip(RoundedCornerShape(12.dp))
-                                            .clickable { pendingHex = hex.takeLast(6) }
-                                            .padding(vertical = 4.dp),
+                                            .clickable {
+                                                pendingHex = hex.takeLast(6)
+                                                val (h, s, v) = colorToHsv(color)
+                                                hue = h
+                                                saturation = s
+                                                brightness = v.coerceAtLeast(0.02f)
+                                            }.padding(vertical = 4.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                 ) {
                                     Box(
                                         modifier =
                                             Modifier
-                                                .size(40.dp)
+                                                .size(34.dp)
                                                 .clip(CircleShape)
                                                 .background(color)
                                                 .border(
-                                                    width = if (isSelected) 3.dp else 0.dp,
-                                                    color = if (isSelected) MaterialTheme.colorScheme.onSurface else Color.Transparent,
+                                                    width = if (isSelected) 2.5.dp else 1.dp,
+                                                    color =
+                                                        if (isSelected) {
+                                                            MaterialTheme.colorScheme.onSurface
+                                                        } else {
+                                                            MaterialTheme.colorScheme.outlineVariant
+                                                        },
                                                     shape = CircleShape,
                                                 ),
                                     )
-                                    Spacer(Modifier.height(6.dp))
+                                    Spacer(Modifier.height(4.dp))
                                     Text(
                                         text = name,
                                         style = typo().bodySmall,
-                                        color =
-                                            if (isSelected) {
-                                                MaterialTheme.colorScheme.onSurface
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurfaceVariant
-                                            },
                                         textAlign = TextAlign.Center,
-                                        maxLines = 2,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
                             }
                         }
                     }
-                    Spacer(Modifier.height(12.dp))
+
+                    Spacer(Modifier.height(8.dp))
                     TextField(
                         value = pendingHex,
-                        onValueChange = { pendingHex = it.removePrefix("#").take(8).uppercase() },
+                        onValueChange = { input ->
+                            val clean = input.removePrefix("#").take(6).uppercase()
+                            pendingHex = clean
+                            parseThemeColorHex(clean)?.let { valid ->
+                                val (h, s, v) = colorToHsv(valid)
+                                hue = h
+                                saturation = s
+                                brightness = v.coerceAtLeast(0.02f)
+                            }
+                        },
                         label = { Text("HEX") },
                         prefix = { Text("#") },
                         singleLine = true,
-                        isError = parsedColor == null,
+                        isError = parseThemeColorHex(pendingHex) == null,
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
             },
             confirmButton = {
                 TextButton(
-                    enabled = parsedColor != null,
+                    enabled = parseThemeColorHex(pendingHex) != null,
                     onClick = {
-                        parsedColor?.let {
+                        parseThemeColorHex(pendingHex)?.let {
                             val argb = "FF${pendingHex.takeLast(6).uppercase()}"
                             sharedViewModel.setCustomThemeColor(argb)
                             sharedViewModel.setThemeColorSource(DataStoreManager.THEME_COLOR_CUSTOM)
@@ -3376,7 +3383,6 @@ fun SettingScreen(
     val alertData by viewModel.alertData.collectAsStateWithLifecycle()
     if (alertData != null) {
         val alertState = alertData ?: return
-        // AlertDialog
         AlertDialog(
             onDismissRequest = { viewModel.setAlertData(null) },
             title = {
@@ -3600,7 +3606,6 @@ fun SettingScreen(
             contentWindowInsets = { WindowInsets(0, 0, 0, 0) },
             shape = RectangleShape,
         ) {
-            // Capture theme colors here: the ChipColors getters below run outside composition.
             val surfaceContainerHighestColor = MaterialTheme.colorScheme.surfaceContainerHighest
             val onSurfaceColor = MaterialTheme.colorScheme.onSurface
             LibrariesContainer(
@@ -3661,11 +3666,6 @@ fun SettingScreen(
         }
     }
 
-    // The pinned copy of the toolbar, frosted: the frost waits for the Devices group to go under it,
-    // because an always-on frost dimmed the glow behind the bar into a black band, which is exactly
-    // where the glow carries its colour.
-    // Captured outside the haze scope — HazeEffectScope is not composable (same move as
-    // AlbumScreen's mutedPaletteBg capture).
     val settingBarTint = MaterialTheme.colorScheme.background
     AnimatedVisibility(
         visible = showPinnedBar,
@@ -3674,18 +3674,11 @@ fun SettingScreen(
     ) {
         SettingTopBar(
             onBack = { navController.navigateUp() },
-            // The house recipe from AlbumScreen's bars, thinned: ultraThin's built-in tint stacked
-            // on this page's dark ground read as a solid lid. 0.3 keeps the blur doing the work and
-            // the tint only settling legibility.
             modifier = Modifier.hazeBlur(HazeInput.Sources(hazeState), barBlurStyle(settingBarTint, 0.3f)),
         )
     }
 }
 
-/**
- * The page's toolbar. Drawn twice, the way Playlist and Artist draw theirs: once inside the list,
- * where it scrolls away with the content, and once pinned above it.
- */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SettingTopBar(
@@ -3721,12 +3714,6 @@ private fun SettingTopBar(
     )
 }
 
-/**
- * Progress and outcome of a playlist import.
- *
- * Only dismissible once the import has finished — cancelling mid-write would leave the database
- * half-populated with no way to tell the user which half.
- */
 @Composable
 private fun ImportProgressDialog(
     progress: ImportProgress,
@@ -3813,10 +3800,6 @@ private fun ImportProgressDialog(
     )
 }
 
-/**
- * Picks the AI model from the provider's own `GET /models` list, searchable since OpenRouter lists
- * hundreds. "Other…" types an ID by hand, and so does a provider with no list to give.
- */
 @Composable
 private fun AiModelPickerDialog(
     state: AiModelsState,
